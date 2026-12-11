@@ -1,5 +1,7 @@
 CROSS ?= riscv64-unknown-elf-
 CC := $(CROSS)gcc
+NM := $(CROSS)nm
+OBJCOPY := $(CROSS)objcopy
 OBJDUMP := $(CROSS)objdump
 SIZE := $(CROSS)size
 QEMU ?= qemu-system-riscv64
@@ -7,38 +9,44 @@ QEMU ?= qemu-system-riscv64
 BUILD_DIR := build
 ELF := $(BUILD_DIR)/hello-bvs1.elf
 MAP := $(BUILD_DIR)/hello-bvs1.map
-DISASM := $(BUILD_DIR)/hello-bvs1.disasm
+TAPE := $(BUILD_DIR)/tape.img
 
-# Exercise 06 provides the OS as precompiled RV64 libraries. KERNEL selects
-# the one to link:
-#   ex06  lib/libkernel.a          the OS asks your schedule() in
-#                                  scheduler.c which process runs next (default)
-#   ex05  lib/libkernel-ex05.a     the Exercise 05 OS with its own round robin,
-#                                  for comparison; it ignores your schedule()
-KERNEL ?= ex06
-KERNEL_LIB_ex06 := lib/libkernel.a
-KERNEL_LIB_ex05 := lib/libkernel-ex05.a
-KERNEL_LIBS := $(KERNEL_LIB_ex06) $(KERNEL_LIB_ex05)
-KERNEL_LIB := $(KERNEL_LIB_$(KERNEL))
-ifeq ($(KERNEL_LIB),)
-$(error KERNEL must be one of ex06, ex05)
+# Exercise 08: the OS start-up in main.c loads one program from the tape.
+#
+#   PROGRAM=name      the program main() loads (default: hello)
+#   TAPE_PROGRAMS=... the programs on the tape, from programs/NAME.c
+#   LOADER=a|b        lib/libloader.a (a, default) or lib/libloader-b.a (b)
+#   DIRTY=1           fill the load region with 0xa5 before loading, as if
+#                     an earlier program had used it
+#
+# The OS itself is lib/libkernel.a: the Exercise 05 OS with timer, tick
+# lines and round robin.
+PROGRAM ?= hello
+TAPE_PROGRAMS ?= hello count
+LOADER ?= a
+DIRTY ?= 0
+
+LOADER_LIB_a := lib/libloader.a
+LOADER_LIB_b := lib/libloader-b.a
+LOADER_LIB := $(LOADER_LIB_$(LOADER))
+ifeq ($(LOADER_LIB),)
+$(error LOADER must be a or b)
 endif
+KERNEL_LIB := lib/libkernel.a
 
-# Reproducible timer interrupts (Lecture 6): QEMU's virtual time advances
-# by 16 ns per executed instruction. Run without it with: make run ICOUNT=
+# Reproducible timer interrupts (Lecture 6). Run without: make run ICOUNT=
 ICOUNT ?= -icount shift=4,sleep=off
 
-# trap.S stays visible because the trap path and the return path are course
-# material. Student C files remain ordinary sources at the repo root.
+# zifencei: the loader executes fence.i after copying a program.
+ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany
+
 C_SOURCES := $(sort $(wildcard *.c))
 ASM_SOURCES := start.S trap.S
 HEADERS := $(sort $(wildcard *.h))
 SOURCES := $(ASM_SOURCES) $(C_SOURCES)
 
-CFLAGS := \
-	-march=rv64imac_zicsr \
-	-mabi=lp64 \
-	-mcmodel=medany \
+COMMON_CFLAGS := \
+	$(ARCH_FLAGS) \
 	-msmall-data-limit=0 \
 	-ffreestanding \
 	-fno-builtin \
@@ -50,54 +58,110 @@ CFLAGS := \
 	-Werror \
 	-O2
 
+CFLAGS := $(COMMON_CFLAGS) -DPROGRAM='"$(PROGRAM)"' -DDIRTY_REGION=$(DIRTY)
+
 LDFLAGS := \
 	-nostdlib \
 	-nostartfiles \
 	-no-pie \
 	-T linker.ld \
 	-Wl,--build-id=none \
+	-Wl,--no-warn-rwx-segments \
 	-Wl,-Map,$(MAP)
 
-.PHONY: all check run inspect disasm clean FORCE
+# Tape programs: linked alone, for the load region (programs/program.ld).
+PROGRAM_DIR := programs
+PROGRAM_BUILD := $(BUILD_DIR)/programs
+PROGRAM_CFLAGS := $(COMMON_CFLAGS) -I$(PROGRAM_DIR)
+PROGRAM_LDFLAGS := \
+	-nostdlib \
+	-nostartfiles \
+	-no-pie \
+	-static \
+	-T $(PROGRAM_DIR)/program.ld \
+	-Wl,--build-id=none \
+	-Wl,--no-warn-rwx-segments
 
-all: check $(ELF)
+QEMU_FLAGS = -machine virt -m 128M -smp 1 -nographic -bios none $(ICOUNT) \
+	-device loader,file=$(TAPE),addr=0x84000000,force-raw=on
+
+.PHONY: all check run tape hexdump program-disasm inspect clean FORCE
+.SECONDARY:
+
+all: check $(ELF) $(TAPE)
 	@$(SIZE) $(ELF)
 
 check:
 	@echo "Checking BVS1 environment..."
-	@command -v $(CC) >/dev/null 2>&1 || { echo "Missing tool: $(CC)"; exit 1; }
-	@command -v $(OBJDUMP) >/dev/null 2>&1 || { echo "Missing tool: $(OBJDUMP)"; exit 1; }
-	@command -v $(SIZE) >/dev/null 2>&1 || { echo "Missing tool: $(SIZE)"; exit 1; }
-	@command -v $(QEMU) >/dev/null 2>&1 || { echo "Missing tool: $(QEMU)"; exit 1; }
-	@command -v file >/dev/null 2>&1 || { echo "Missing tool: file"; exit 1; }
-	@for lib in $(KERNEL_LIBS); do \
-		test -f $$lib || { echo "Missing provided kernel library: $$lib"; exit 1; }; \
+	@for tool in $(CC) $(NM) $(OBJCOPY) $(OBJDUMP) $(SIZE) $(QEMU); do \
+		command -v $$tool >/dev/null 2>&1 || { echo "Missing tool: $$tool"; exit 1; }; \
+	done
+	@for lib in $(KERNEL_LIB) $(LOADER_LIB_a) $(LOADER_LIB_b); do \
+		test -f $$lib || { echo "Missing provided library: $$lib"; exit 1; }; \
 	done
 	@$(QEMU) --machine help | grep -q "virt" || { echo "QEMU does not provide the RISC-V virt machine."; exit 1; }
 	@echo "Environment OK."
 
-$(BUILD_DIR):
+$(BUILD_DIR) $(PROGRAM_BUILD):
 	mkdir -p $@
 
-# Relink when KERNEL changes, so that the ELF always contains the library
-# of the last make or make run.
-$(BUILD_DIR)/kernel: FORCE | $(BUILD_DIR)
-	@echo "$(KERNEL)" | cmp -s - $@ || echo "$(KERNEL)" > $@
+# Rebuild the OS when PROGRAM, LOADER or DIRTY change.
+$(BUILD_DIR)/config: FORCE | $(BUILD_DIR)
+	@echo "$(PROGRAM) $(LOADER) $(DIRTY)" | cmp -s - $@ || echo "$(PROGRAM) $(LOADER) $(DIRTY)" > $@
 
-$(ELF): $(SOURCES) $(HEADERS) $(KERNEL_LIB) linker.ld $(BUILD_DIR)/kernel | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(SOURCES) $(KERNEL_LIB) -o $@
+$(ELF): $(SOURCES) $(HEADERS) $(KERNEL_LIB) $(LOADER_LIB) linker.ld $(BUILD_DIR)/config | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(SOURCES) $(LOADER_LIB) $(KERNEL_LIB) -o $@
 
+# ------------------------------------------------------------------
+# Tape builder: program -> ELF -> .bin + header -> tape entry -> tape
+# ------------------------------------------------------------------
+
+$(PROGRAM_BUILD)/%.elf: $(PROGRAM_DIR)/crt0.S $(PROGRAM_DIR)/%.c $(PROGRAM_DIR)/bvs1.h $(PROGRAM_DIR)/program.ld | $(PROGRAM_BUILD)
+	$(CC) $(PROGRAM_CFLAGS) $(PROGRAM_LDFLAGS) $(PROGRAM_DIR)/crt0.S $(PROGRAM_DIR)/$*.c -o $@
+
+# Only the bytes that must be in memory at the start (.text, .rodata,
+# .data). The .bss is not in the file.
+$(PROGRAM_BUILD)/%.bin: $(PROGRAM_BUILD)/%.elf
+	$(OBJCOPY) -O binary $< $@
+
+# Header values from the ELF symbols and the size of the .bin file.
+$(PROGRAM_BUILD)/%.entry: $(PROGRAM_BUILD)/%.elf $(PROGRAM_BUILD)/%.bin $(PROGRAM_DIR)/header.S
+	@set -e; \
+	sym() { $(NM) $< | awk -v s="$$1" '$$3 == s { print "0x" $$1 }'; }; \
+	load=$$(sym __load_start); start=$$(sym _start); end=$$(sym __load_end); \
+	size=$$(wc -c < $(PROGRAM_BUILD)/$*.bin | tr -d ' '); \
+	echo "tape builder: $* load $$load entry +$$(( start - load )) file $$size bss $$(( end - load - size ))"; \
+	$(CC) $(ARCH_FLAGS) -c -DNAME='"$*"' -DLOAD_ADDR=$$load \
+		-DENTRY_OFFSET="($$start-$$load)" -DFILE_SIZE=$$size \
+		-DBSS_SIZE="($$end-$$load-$$size)" $(PROGRAM_DIR)/header.S -o $@.o; \
+	$(OBJCOPY) -O binary -j .data $@.o $@.hdr; \
+	cat $@.hdr $(PROGRAM_BUILD)/$*.bin > $@; \
+	rm -f $@.o $@.hdr
+
+# Rebuild the tape when TAPE_PROGRAMS changes.
+$(BUILD_DIR)/tape-programs: FORCE | $(BUILD_DIR)
+	@echo "$(TAPE_PROGRAMS)" | cmp -s - $@ || echo "$(TAPE_PROGRAMS)" > $@
+
+# The entries in order, then a header of 56 zero bytes as the end mark.
+$(TAPE): $(foreach p,$(TAPE_PROGRAMS),$(PROGRAM_BUILD)/$(p).entry) $(BUILD_DIR)/tape-programs
+	cat $(foreach p,$(TAPE_PROGRAMS),$(PROGRAM_BUILD)/$(p).entry) > $@
+	head -c 56 /dev/zero >> $@
+	@size=$$(wc -c < $@ | tr -d ' '); if [ "$$size" -gt 1048576 ]; then \
+		rm -f $@; echo "tape builder: the tape has $$size bytes; the tape driver reads at most 1 MiB (TAPE_SIZE in tape.h)"; exit 1; fi
+
+tape: $(TAPE)
+
+hexdump: $(TAPE)
+	@command -v xxd >/dev/null 2>&1 || { echo "Missing tool: xxd (sudo apt install xxd)"; exit 1; }
+	xxd $(TAPE)
+
+# Disassembly of one tape program: make program-disasm PROGRAM=count
+program-disasm: $(PROGRAM_BUILD)/$(PROGRAM).elf
+	$(OBJDUMP) -d $<
 
 run: all
-	@echo "Starting bare RV64 machine with $(KERNEL_LIB). Exit QEMU with Ctrl-a, then x."
-	$(QEMU) \
-		-machine virt \
-		-m 128M \
-		-smp 1 \
-		-nographic \
-		-bios none \
-		$(ICOUNT) \
-		-kernel $(ELF)
+	@echo "Starting bare RV64 machine: $(PROGRAM) from the tape, $(LOADER_LIB). Exit QEMU with Ctrl-a, then x."
+	$(QEMU) $(QEMU_FLAGS) -kernel $(ELF)
 
 inspect: all
 	@echo "ELF:"
@@ -105,10 +169,6 @@ inspect: all
 	@echo
 	@echo "Sections:"
 	@$(OBJDUMP) -h $(ELF)
-
-disasm: all
-	$(OBJDUMP) -d -S $(ELF) > $(DISASM)
-	@echo "Wrote $(DISASM)"
 
 clean:
 	rm -rf $(BUILD_DIR)
