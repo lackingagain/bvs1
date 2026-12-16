@@ -11,7 +11,7 @@ enum process_state { READY, RUNNING, FINISHED };
 struct process {
   process_entry_t entry;
   unsigned char stack[STACK_SIZE];
-  struct trap_frame frame;
+  struct trap_frame trap;
   enum process_state state;
   int exit_status;
 };
