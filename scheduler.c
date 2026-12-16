@@ -12,12 +12,28 @@
 #include "scheduler.h"
 
 struct process *schedule(struct process *const table[], unsigned int count,
-                         struct process *current)
-{
-    (void)table;
-    (void)count;
-    (void)current;
-
-    /* TODO (Exercise 06): return the next READY process, round robin. */
+                         struct process *current) {
+  if (count == 0) {
     return NULL;
+  }
+
+  unsigned int start = 0;
+
+  if (current != NULL) {
+    for (unsigned int i = 0; i < count; i++) {
+      if (table[i] == current) {
+        start = (i + 1) % count;
+        break;
+      }
+    }
+  }
+
+  for (unsigned int offset = 0; offset < count; offset++) {
+    struct process *p = table[(start + offset) % count];
+    if (p != NULL && p->state == READY) {
+      return p;
+    }
+  }
+
+  return NULL;
 }

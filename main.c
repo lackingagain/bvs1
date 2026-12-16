@@ -7,56 +7,26 @@
 #define UART_LSR 5
 #define UART_LSR_THRE 0x20
 
-static void permute(char value[]) {
-  char tmp;
-
-  /* swap value[0] and value[1] */
-  tmp = value[0];
-  value[0] = value[1];
-  value[1] = tmp;
-
-  uart_puts("process: before yield: ");
-  uart_puts(value);
-  uart_puts("\n");
-  process_yield();
-
-  /* swap value[2] and value[3] */
-  tmp = value[2];
-  value[2] = value[3];
-  value[3] = tmp;
-}
-
-static void worker(void) {
-  char value[] = "BVS1";
-  /* call permute(value) */
-  permute(value);
-
-  /* print the final value */
-  uart_puts("process: result: ");
-  uart_puts(value);
-  uart_puts("\n");
-
-  /* exit */
-  uart_puts("Workers has worked his work.\n");
-  process_exit(0);
-}
-
-/* CPU-bound, never yields. */
-static void spinner(void) {
+/*CPU - bound, never yields.*/
+static void spin(const char *name) {
   volatile unsigned long counter = 0;
-  uart_puts("spinner: start\n");
+  uart_puts(name);
+  uart_puts(": start\n");
   while (counter < 1000000UL) {
     ++counter;
   }
-  uart_puts("spinner: done, counter = ");
+  uart_puts(name);
+  uart_puts(": done, counter = ");
   uart_put_dec((int64_t)counter);
   uart_puts("\n");
   process_exit(7);
 }
-
+static void spinner_a(void) { spin("spinner A"); }
+static void spinner_b(void) { spin("spinner B"); }
 void main(void) {
-  static struct process p;
-  (void)worker; /* kept for Lecture 7 */
-  process_create(&p, spinner);
+  static struct process p1;
+  static struct process p2;
+  process_create(&p1, spinner_a);
+  process_create(&p2, spinner_b);
   os_run();
 }

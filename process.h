@@ -18,5 +18,4 @@ struct process {
 
 void process_create(struct process *process, process_entry_t entry);
 void os_run(void);
-void process_yield(void);
 void process_exit(int status);
