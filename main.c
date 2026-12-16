@@ -41,8 +41,22 @@ static void worker(void) {
   process_exit(0);
 }
 
+/* CPU-bound, never yields. */
+static void spinner(void) {
+  volatile unsigned long counter = 0;
+  uart_puts("spinner: start\n");
+  while (counter < 1000000UL) {
+    ++counter;
+  }
+  uart_puts("spinner: done, counter = ");
+  uart_put_dec((int64_t)counter);
+  uart_puts("\n");
+  process_exit(7);
+}
+
 void main(void) {
   static struct process p;
-  process_create(&p, worker);
+  (void)worker; /* kept for Lecture 7 */
+  process_create(&p, spinner);
   os_run();
 }
