@@ -11,28 +11,33 @@ ELF := $(BUILD_DIR)/hello-bvs1.elf
 MAP := $(BUILD_DIR)/hello-bvs1.map
 TAPE := $(BUILD_DIR)/tape.img
 
-# Exercise 08: the OS start-up in main.c loads one program from the tape.
+# Exercise 09: the shell (shell.c, yours) is process 1; it runs the
+# programs on the tape with the system calls spawn and wait.
 #
-#   PROGRAM=name      the program main() loads (default: hello)
 #   TAPE_PROGRAMS=... the programs on the tape, from programs/NAME.c
+#   KERNEL=a|b        lib/libkernel.a (a, default) or lib/libkernel-b.a (b)
 #   LOADER=a|b        lib/libloader.a (a, default) or lib/libloader-b.a (b)
-#   DIRTY=1           fill the load region with 0xa5 before loading, as if
-#                     an earlier program had used it
+#   PROGRAM=name      for make program-disasm
 #
-# The OS itself is lib/libkernel.a: the Exercise 05 OS with timer, tick
-# lines and round robin.
-PROGRAM ?= hello
-TAPE_PROGRAMS ?= hello count
+# The OS is lib/libkernel.a: the Exercise 06 OS (timer, round robin) with
+# the system calls getc, spawn and wait.
+TAPE_PROGRAMS ?= hello count greet fault
+KERNEL ?= a
 LOADER ?= a
-DIRTY ?= 0
+PROGRAM ?= hello
 
+KERNEL_LIB_a := lib/libkernel.a
+KERNEL_LIB_b := lib/libkernel-b.a
+KERNEL_LIB := $(KERNEL_LIB_$(KERNEL))
+ifeq ($(KERNEL_LIB),)
+$(error KERNEL must be a or b)
+endif
 LOADER_LIB_a := lib/libloader.a
 LOADER_LIB_b := lib/libloader-b.a
 LOADER_LIB := $(LOADER_LIB_$(LOADER))
 ifeq ($(LOADER_LIB),)
 $(error LOADER must be a or b)
 endif
-KERNEL_LIB := lib/libkernel.a
 
 # Reproducible timer interrupts (Lecture 6). Run without: make run ICOUNT=
 ICOUNT ?= -icount shift=4,sleep=off
@@ -58,7 +63,7 @@ COMMON_CFLAGS := \
 	-Werror \
 	-O2
 
-CFLAGS := $(COMMON_CFLAGS) -DPROGRAM='"$(PROGRAM)"' -DDIRTY_REGION=$(DIRTY)
+CFLAGS := $(COMMON_CFLAGS)
 
 LDFLAGS := \
 	-nostdlib \
@@ -96,7 +101,7 @@ check:
 	@for tool in $(CC) $(NM) $(OBJCOPY) $(OBJDUMP) $(SIZE) $(QEMU); do \
 		command -v $$tool >/dev/null 2>&1 || { echo "Missing tool: $$tool"; exit 1; }; \
 	done
-	@for lib in $(KERNEL_LIB) $(LOADER_LIB_a) $(LOADER_LIB_b); do \
+	@for lib in $(KERNEL_LIB_a) $(KERNEL_LIB_b) $(LOADER_LIB_a) $(LOADER_LIB_b); do \
 		test -f $$lib || { echo "Missing provided library: $$lib"; exit 1; }; \
 	done
 	@$(QEMU) --machine help | grep -q "virt" || { echo "QEMU does not provide the RISC-V virt machine."; exit 1; }
@@ -105,12 +110,12 @@ check:
 $(BUILD_DIR) $(PROGRAM_BUILD):
 	mkdir -p $@
 
-# Rebuild the OS when PROGRAM, LOADER or DIRTY change.
+# Relink the OS when KERNEL or LOADER change.
 $(BUILD_DIR)/config: FORCE | $(BUILD_DIR)
-	@echo "$(PROGRAM) $(LOADER) $(DIRTY)" | cmp -s - $@ || echo "$(PROGRAM) $(LOADER) $(DIRTY)" > $@
+	@echo "$(KERNEL) $(LOADER)" | cmp -s - $@ || echo "$(KERNEL) $(LOADER)" > $@
 
 $(ELF): $(SOURCES) $(HEADERS) $(KERNEL_LIB) $(LOADER_LIB) linker.ld $(BUILD_DIR)/config | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(SOURCES) $(LOADER_LIB) $(KERNEL_LIB) -o $@
+	$(CC) $(CFLAGS) $(LDFLAGS) $(SOURCES) -Wl,--start-group $(KERNEL_LIB) $(LOADER_LIB) -Wl,--end-group -o $@
 
 # ------------------------------------------------------------------
 # Tape builder: program -> ELF -> .bin + header -> tape entry -> tape
@@ -160,7 +165,7 @@ program-disasm: $(PROGRAM_BUILD)/$(PROGRAM).elf
 	$(OBJDUMP) -d $<
 
 run: all
-	@echo "Starting bare RV64 machine: $(PROGRAM) from the tape, $(LOADER_LIB). Exit QEMU with Ctrl-a, then x."
+	@echo "Starting bare RV64 machine: $(KERNEL_LIB), $(LOADER_LIB), tape: $(TAPE_PROGRAMS). Exit QEMU with Ctrl-a, then x."
 	$(QEMU) $(QEMU_FLAGS) -kernel $(ELF)
 
 inspect: all

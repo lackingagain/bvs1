@@ -2,7 +2,9 @@
 
 #define UART0_BASE 0x10000000UL
 #define UART_THR 0
+#define UART_RBR 0
 #define UART_LSR 5
+#define UART_LSR_DR 0x01
 #define UART_LSR_THRE 0x20
 
 static volatile uint8_t *const uart0 = (volatile uint8_t *)UART0_BASE;
@@ -13,6 +15,17 @@ void uart_putc(char c)
     }
 
     uart0[UART_THR] = (uint8_t)c;
+}
+
+/* CP3: the receive side. Returns the next received byte, or -1 if none
+   has arrived. Never waits. */
+int uart_getc_nonblocking(void)
+{
+    if ((uart0[UART_LSR] & UART_LSR_DR) == 0) {
+        return -1;
+    }
+
+    return uart0[UART_RBR];
 }
 
 void uart_puts(const char *s)

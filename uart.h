@@ -3,9 +3,11 @@
 
 #include <stdint.h>
 
-/* Provided scaffold: polled output on the QEMU virt 16550 UART. */
+/* Provided scaffold: polled output on the QEMU virt 16550 UART;
+   from CP3 on also polled input. */
 
 void uart_putc(char c);
+int uart_getc_nonblocking(void);   /* CP3: next byte or -1, never waits */
 void uart_puts(const char *s);
 void uart_put_dec(int64_t v);
 void uart_put_hex(uint64_t v);

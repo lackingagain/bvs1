@@ -12,6 +12,10 @@
 enum {
     SYS_EXIT  = 0,
     SYS_WRITE = 2,
+    SYS_GETC  = 3,      /* from Lecture 10 on */
+    SYS_SPAWN = 4,
+    SYS_WAIT  = 5,
+    SYS_LIST  = 6,
 };
 
 static inline long bvs1_syscall2(long number, long arg0, long arg1)
@@ -52,6 +56,44 @@ static inline long print(const char *s)
     }
 
     return write(s, len);
+}
+
+/* The next input character (0 to 255), or -1 if none has arrived yet.
+   Never waits: the OS cannot wait inside its trap handler. */
+static inline int getc(void)
+{
+    return (int)bvs1_syscall2(SYS_GETC, 0, 0);
+}
+
+/* The next input character; asks the OS again until there is one. */
+static inline int getchar(void)
+{
+    int c;
+
+    while ((c = getc()) < 0) {
+    }
+
+    return c;
+}
+
+/* Load the program `name` from the tape as a new process. Returns its
+   process number, or a negative number if it cannot be loaded. */
+static inline int spawn(const char *name)
+{
+    return (int)bvs1_syscall2(SYS_SPAWN, (long)name, 0);
+}
+
+/* Collect process `pid`: 0 = finished, its exit status is in *status and
+   its slot is free again; 1 = still running; -1 = no such process. */
+static inline int wait(int pid, int *status)
+{
+    return (int)bvs1_syscall2(SYS_WAIT, pid, (long)status);
+}
+
+/* Let the OS list the programs on the tape. */
+static inline void list(void)
+{
+    (void)bvs1_syscall2(SYS_LIST, 0, 0);
 }
 
 #endif

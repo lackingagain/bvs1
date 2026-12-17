@@ -36,3 +36,27 @@ long process_write(const char *buf, unsigned long len)
 {
     return syscall2(SYS_WRITE, (long)buf, (long)len);
 }
+
+/* The next input character (0 to 255), or -1 if none has arrived yet. */
+int process_getc(void)
+{
+    return (int)syscall2(SYS_GETC, 0, 0);
+}
+
+/* Load `name` from the tape as a new process: its number, or < 0. */
+int process_spawn(const char *name)
+{
+    return (int)syscall2(SYS_SPAWN, (long)name, 0);
+}
+
+/* 0: finished, *status set, slot free; 1: still running; -1: no such process. */
+int process_wait(int pid, int *status)
+{
+    return (int)syscall2(SYS_WAIT, pid, (long)status);
+}
+
+/* Let the OS list the programs on the tape. */
+void process_list(void)
+{
+    (void)syscall2(SYS_LIST, 0, 0);
+}

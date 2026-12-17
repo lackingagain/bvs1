@@ -18,6 +18,8 @@ enum load_result {
     LOAD_TOO_LARGE,     /* file content plus bss exceed the load region */
     LOAD_BAD_ENTRY,     /* entry point outside the file content */
     LOAD_SHORT_TAPE,    /* the tape ended inside the program */
+    LOAD_BUSY,          /* spawn: the load region holds a program not yet collected */
+    LOAD_TABLE_FULL,    /* spawn: no free slot in the process table */
 };
 
 /* Find the program `name` on the tape, check its header, copy it into the
