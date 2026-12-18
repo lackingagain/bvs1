@@ -23,10 +23,13 @@ static void spin(const char *name) {
 }
 static void spinner_a(void) { spin("spinner A"); }
 static void spinner_b(void) { spin("spinner B"); }
+static void spinner_c(void) { spin("spinner C"); }
 void main(void) {
   static struct process p1;
   static struct process p2;
+  static struct process p3;
   process_create(&p1, spinner_a);
   process_create(&p2, spinner_b);
+  process_create(&p3, spinner_c);
   os_run();
 }
